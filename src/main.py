@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from .rag_system import RAGSystem
+from .rag_system import RAGSystem, UNAVAILABLE_MESSAGE
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -105,6 +105,9 @@ async def chat_with_portfolio(request: QueryRequest):
 
         print(f"📤 RAG query status: {result.get('status', 'unknown')}")
 
+        if result.get("status") == "error":
+            return JSONResponse(status_code=503, content={"error": result["answer"]})
+
         return {
             "answer": result["answer"],
             "sources": limited_sources,
@@ -117,7 +120,7 @@ async def chat_with_portfolio(request: QueryRequest):
         traceback.print_exc()
         return JSONResponse(
             status_code=500,
-            content={"error": f"Error processing query: {str(e)}"},
+            content={"error": UNAVAILABLE_MESSAGE},
         )
 
 @app.get("/documents")
