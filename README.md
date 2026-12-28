@@ -115,7 +115,7 @@ uvicorn src.main:app --reload --port 8000
 ```bash
 curl -X POST http://localhost:8000/chat \
   -H "Content-Type: application/json" \
-  -d '{"message": "What projects has Shubham built with LLMs?"}'
+  -d '{"question": "What projects has Shubham built with LLMs?"}'
 ```
 
 API docs available at: `http://localhost:8000/docs`

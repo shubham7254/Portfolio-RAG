@@ -11,6 +11,11 @@ load_dotenv()  # fallback to .env
 
 VECTORSTORE_DIR = os.getenv("VECTORSTORE_DIR", "vectorstore")
 
+UNAVAILABLE_MESSAGE = (
+    "Sorry, I can't answer right now. Please try again later, "
+    "or contact Shubham directly through the contact form."
+)
+
 
 class RAGSystem:
     def __init__(self):
@@ -21,9 +26,15 @@ class RAGSystem:
                 "Please add it to your environment or secrets.txt file."
             )
 
-        # Use the fast 8b model — higher TPM limit, lower latency
-        model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
-        self.llm = ChatGroq(api_key=groq_api_key, model=model, temperature=0.1)
+        # Groq retired llama-3.1-8b-instant on 2026-08-16; this is its suggested replacement.
+        model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+        llm_options = {}
+        if model.startswith("openai/gpt-oss"):
+            # These models reason before answering; keep that short for a chat widget.
+            llm_options["reasoning_effort"] = "low"
+        self.llm = ChatGroq(
+            api_key=groq_api_key, model=model, temperature=0.1, **llm_options
+        )
 
         doc_path = os.path.join(VECTORSTORE_DIR, "documents.json")
         if not os.path.exists(doc_path):
@@ -125,8 +136,10 @@ Answer:""",
                 "status": "success",
             }
         except Exception as e:
+            # Log the details; never show them to visitors.
+            print(f"❌ RAG query failed: {e}")
             return {
-                "answer": f"I apologize, but I encountered an error: {str(e)}",
+                "answer": UNAVAILABLE_MESSAGE,
                 "sources": [],
                 "status": "error",
             }
