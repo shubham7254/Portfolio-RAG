@@ -10,6 +10,7 @@ load_dotenv('secrets.txt')
 load_dotenv()  # fallback to .env
 
 VECTORSTORE_DIR = os.getenv("VECTORSTORE_DIR", "vectorstore")
+RESUME_SOURCE = "documents/Resume.pdf"
 
 UNAVAILABLE_MESSAGE = (
     "Sorry, I can't answer right now. Please try again later, "
@@ -46,11 +47,17 @@ class RAGSystem:
         with open(doc_path, "r") as f:
             self.documents = json.load(f)
 
-        # Build BM25 index over document text
-        tokenized_corpus = [doc["text"].lower().split() for doc in self.documents]
+        # The resume is short, so every answer gets all of it; the rest is searched
+        self.resume = "\n".join(
+            doc["text"] for doc in self.documents if doc["source"] == RESUME_SOURCE
+        )
+        self.reports = [doc for doc in self.documents if doc["source"] != RESUME_SOURCE]
+
+        # Build BM25 index over the reports
+        tokenized_corpus = [doc["text"].lower().split() for doc in self.reports]
         self.bm25 = BM25Okapi(tokenized_corpus)
 
-        print(f"✅ Loaded {len(self.documents)} chunks into BM25 index")
+        print(f"✅ Loaded the resume and {len(self.reports)} report chunks")
 
         # Prompt 1: extract search keywords from the user question (tiny call)
         self.keyword_prompt = PromptTemplate(
@@ -68,10 +75,13 @@ Keywords:""",
             template="""You are a smart AI assistant on a personal portfolio website. \
 A visitor is asking about the person who owns this portfolio.
 
-Use the context below — drawn from their resume, project reports, and research — \
-to give a helpful, intelligent answer.
+Use only the resume and the extracts below, from project reports and research, \
+to give a helpful, accurate answer.
 
-Context:
+Resume:
+{resume}
+
+Extracts:
 {context}
 
 Visitor's question: {question}
@@ -79,16 +89,20 @@ Visitor's question: {question}
 Guidelines:
 - Answer in a natural, confident tone (e.g. "He has..." or "They have...")
 - Synthesize information into a coherent answer — don't just bullet-point raw facts
+- State only what the resume or extracts say. Never add users, clients, dates, results or tools they don't mention
+- "Production" work means jobs in the resume. Course projects are not production systems
+- Reports describe team projects and cite other people's work, so don't credit all of it to this person
+- Write plain text without Markdown, in at most 120 words
 - Do NOT mention document names, file names, or where the info came from
 - Do NOT reproduce code snippets unless directly asked about code
-- If the context is insufficient, say so briefly and helpfully
+- If they don't answer the question, say so briefly and suggest the contact form
 - Keep the answer focused and conversational — suitable for a chat widget
 
 Answer:""",
-            input_variables=["context", "question"],
+            input_variables=["resume", "context", "question"],
         )
 
-    def _expand_and_retrieve(self, question: str, k: int = 8):
+    def _expand_and_retrieve(self, question: str, k: int = 6):
         """
         Two-step semantic retrieval:
         1. LLM expands the question into domain-specific keywords (~100 tokens)
@@ -103,7 +117,7 @@ Answer:""",
         tokenized_query = expanded_query.lower().split()
         scores = self.bm25.get_scores(tokenized_query)
         top_k = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:k]
-        return [self.documents[i] for i in top_k]
+        return [self.reports[i] for i in top_k]
 
     def query(self, question: str) -> dict:
         """
@@ -116,13 +130,14 @@ Answer:""",
             relevant_docs = self._expand_and_retrieve(question)
             context = "\n\n---\n\n".join(doc["text"] for doc in relevant_docs)
             answer_prompt = self.answer_prompt.format(
-                context=context, question=question
+                resume=self.resume, context=context, question=question
             )
             response = self.llm.invoke(answer_prompt)
 
             sources = []
             seen = set()
-            for doc in relevant_docs:
+            resume_doc = {"source": RESUME_SOURCE, "page": "0"}
+            for doc in [resume_doc, *relevant_docs]:
                 key = os.path.basename(doc["source"])
                 if key not in seen:
                     seen.add(key)
